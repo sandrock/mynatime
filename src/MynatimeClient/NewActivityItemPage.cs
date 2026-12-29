@@ -11,6 +11,8 @@ using System.Text.RegularExpressions;
 
 public sealed class NewActivityItemPage : BaseResult, ITransactionItem
 {
+    public const decimal MaxDurationHours = 200;
+
     const string TransactionObjectType = "Mynatime.Client.NewActivityItemPage";
 
     private readonly WebForm form = new WebForm(
@@ -392,7 +394,7 @@ public sealed class NewActivityItemPage : BaseResult, ITransactionItem
                 {
                     this.AddError(new BaseError(ErrorCode.InvalidForm.DurationMinimum, "Duration is set too low. "));
                 }
-                else if (value > 200)
+                else if (value > MaxDurationHours)
                 {
                     this.AddError(new BaseError(ErrorCode.InvalidForm.DurationMaximum, "Duration is set too high. "));
                 }

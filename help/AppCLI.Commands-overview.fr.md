@@ -47,7 +47,7 @@ m help
 >   `act cat unalias <alias>`          supprime un alias d'une catégorie
 >
 >   Ajouter une activité  
->   `act add [date] <durée> [catégorie]`                         ajoute une activité  
+>   `act add [date...] <durée> [catégorie]`                      ajoute une activité par date<br>
 >   `act add <date> <heure-début> [date-fin] <heure-fin> [cat.]` ajoute une activité
 >
 >   Suivi d'activité  

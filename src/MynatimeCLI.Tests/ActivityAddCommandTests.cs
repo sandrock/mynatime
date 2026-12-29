@@ -79,6 +79,119 @@ public class ActivityAddCommandTests
         app.Verify(x => x.PersistProfile(It.IsAny<MynatimeProfile>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData("proj1 2024-04-01 2024-05-01 2024-07-14 7.3 -m Holiday", 3)]
+    [InlineData("2024-04-01 2024-05-01 7,3 proj1 --message Holiday", 2)]
+    public async Task MatchAndRun_MultipleDates_AddsOneActivityPerDate(string arguments, int count)
+    {
+        var app = GetAppMock(withProfile: true);
+        var profile = app.Object.CurrentProfile!;
+        var target = new ActivityAddCommand(app.Object, GetClientMock().Object, this.Console);
+        var args = ("act add " + arguments).Split(' ');
+        Assert.True(target.ParseArgs(app.Object, args, out var consumed, out _));
+        Assert.Equal(args.Length, consumed);
+        Assert.Null(target.EndTimeLocal);
+
+        await target.Run();
+
+        var pages = profile.Transaction!.Items
+            .Select(item => (NewActivityItemPage)MynatimeProfileTransactionManager.Default.GetInstanceOf(item))
+            .ToList();
+        var dates = new[] { new DateTime(2024, 4, 1), new DateTime(2024, 5, 1), new DateTime(2024, 7, 14) };
+        Assert.Equal(dates.Take(count), pages.Select(page => page.DateStart!.Value));
+        Assert.All(pages, page =>
+        {
+            Assert.Equal("1001", page.ActivityId);
+            Assert.Equal("7.3", page.Duration);
+            Assert.Equal("Holiday", page.Comment);
+            Assert.Null(page.DateEnd);
+            Assert.Null(page.InAt);
+            Assert.Null(page.OutAt);
+        });
+        app.Verify(x => x.PersistProfile(profile), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("proj1 2024-04-01 2024-05-01")]
+    [InlineData("2024-04-01 2024-04-31 2024-05-01 7.3")]
+    [InlineData("proj1 2024-04-01 2024-05-01 7.3 2024-02-30")]
+    [InlineData("proj1 2024-04-01 2024-05-01 0830 7.3")]
+    [InlineData("proj1 2024-04-01 2024-05-01 7.3 1.5")]
+    [InlineData("2024-04-01 2024-05-01 7.3 1.5")]
+    [InlineData("proj1 2024-04-01 2024-05-01 0")]
+    [InlineData("proj1 2024-04-01 2024-05-01 200.1")]
+    [InlineData("proj1 2024-04-01 0830 2024-05-01")]
+    public void Match_MultipleDates_InvalidArguments(string arguments)
+    {
+        var app = GetAppMock(withProfile: true);
+        var target = new ActivityAddCommand(app.Object, GetClientMock().Object, this.Console);
+        var args = ("act add " + arguments).Split(' ');
+        Assert.False(target.ParseArgs(app.Object, args, out var consumed, out var command));
+        Assert.Equal(0, consumed);
+        Assert.Null(command);
+    }
+
+    [Theory]
+    [InlineData("42")]
+    [InlineData("1001")]
+    public async Task MatchAndRun_MultipleDates_NumericCategoryAlias(string alias)
+    {
+        var app = GetAppMock(withProfile: true);
+        var profile = app.Object.CurrentProfile!;
+        profile.Data!.ActivityCategories!.Add(new MynatimeProfileDataActivityCategory("23", "Meeting") { Alias = alias });
+        var target = new ActivityAddCommand(app.Object, GetClientMock().Object, this.Console);
+        var args = new[] { "act", "add", "2024-04-01", "2024-05-01", "7.3", alias };
+        Assert.True(target.ParseArgs(app.Object, args, out _, out _));
+
+        await target.Run();
+
+        var pages = profile.Transaction!.Items
+            .Select(item => (NewActivityItemPage)MynatimeProfileTransactionManager.Default.GetInstanceOf(item))
+            .ToList();
+        Assert.Equal(new[] { "23", "23" }, pages.Select(page => page.ActivityId));
+        Assert.All(pages, page => Assert.Equal("7.3", page.Duration));
+        app.Verify(x => x.PersistProfile(profile), Times.Once);
+    }
+
+    [Fact]
+    public async Task MatchAndRun_MultipleDates_RejectsUnmatchedSecondNumber()
+    {
+        var app = GetAppMock(withProfile: true);
+        app.SetupProperty(x => x.ExitCode);
+        var target = new ActivityAddCommand(app.Object, GetClientMock().Object, this.Console);
+        var args = "act add 2024-04-01 2024-05-01 7.3 1".Split(' ');
+        Assert.True(target.ParseArgs(app.Object, args, out _, out _));
+
+        await target.Run();
+
+        Assert.NotEqual(0, app.Object.ExitCode);
+        Assert.Empty(app.Object.CurrentProfile!.Transaction!.Items);
+        app.Verify(x => x.PersistProfile(It.IsAny<MynatimeProfile>()), Times.Never);
+    }
+
+    [Fact]
+    public void Match_BothDatesBeforeTimes()
+    {
+        var app = GetAppMock();
+        var target = new ActivityAddCommand(app.Object, GetClientMock().Object, this.Console);
+        var args = "act add 2024-03-01 2024-03-02 2300 0130 proj1".Split(' ');
+        Assert.True(target.ParseArgs(app.Object, args, out _, out _));
+        Assert.Equal(new DateTime(2024, 3, 1, 23, 0, 0), target.StartTimeLocal);
+        Assert.Equal(new DateTime(2024, 3, 2, 1, 30, 0), target.EndTimeLocal);
+        Assert.Null(target.DurationHours);
+    }
+
+    [Theory]
+    [InlineData("act add 2024-03-01 0830 1730 42")]
+    [InlineData("act add 2024-03-01 2.5 42")]
+    public void Match_NumericCategoryAfterTimeOrDuration(string arguments)
+    {
+        var app = GetAppMock();
+        var target = new ActivityAddCommand(app.Object, GetClientMock().Object, this.Console);
+        Assert.True(target.ParseArgs(app.Object, arguments.Split(' '), out _, out _));
+        Assert.Equal("42", target.CategoryArg);
+    }
+
     [Fact]
     public void Match_Category_Date_Duration()
     {

@@ -91,7 +91,7 @@ Commands:
   act start/stop [date] [time] [category] you can specify a date
 
   ## Add activity
-  act add [date] <duration> [category]                         adds an activity
+  act add [date...] <duration> [category]                      adds an activity for each date
   act add <date> <time-start> [date-end] <time-end> [category] adds an activity
 
   ## Review and commit

@@ -44,7 +44,7 @@ Ajouter une activité passée
 Le suivi d'activité utilise une liste d'événements pour créer des activités. Vous pouvez ignorer le suivi et créer des activités directement. C'est utile pour ajouter des activités passées.
 
 ```bash
-m act add [date] <durée> [catégorie]                         # ajoute une activité
+m act add [date...] <durée> [catégorie]                      # ajoute une activité par date
 m act add <date> <heure-début> [date-fin] <heure-fin> [cat.] # ajoute une activité
                         [--message|-m <message>]              # vous pouvez ajouter un commentaire
 ```
@@ -74,6 +74,12 @@ Vous pouvez aussi ajouter un commentaire avec l'argument `-m` :
 
 ```bash
 m act add 2022-09-15 2.7 Project-123 -m "aide John sur le design"
+```
+
+Pour ajouter 7,3 heures à chacune de ces trois dates, indiquez les dates avant la durée. La catégorie et le commentaire s’appliquent aux trois activités.
+
+```bash
+m act add absence 2024-04-01 2024-05-01 2024-07-14 7,3 -m "Jour férié"
 ```
 
 Tout cela est uniquement sauvegardé sur votre ordinateur. Vous pouvez réviser ce que vous avez créé :

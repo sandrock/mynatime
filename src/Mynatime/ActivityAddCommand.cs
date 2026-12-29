@@ -4,7 +4,6 @@ namespace Mynatime.CLI;
 using Mynatime.Client;
 using Mynatime.Domain;
 using Mynatime.Infrastructure;
-using Mynatime.Infrastructure.ProfileTransaction;
 using Newtonsoft.Json.Linq;
 using Spectre.Console;
 using System;
@@ -12,8 +11,13 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using static Mynatime.Infrastructure.MynatimeConstants;
 
+/// <summary>
+/// Stages an activity by start and end time, or a duration for each specified date.
+/// </summary>
 public class ActivityAddCommand : Command
 {
+    private readonly List<DateTime> additionalDates = new();
+
     public ActivityAddCommand(IConsoleApp app, IManatimeWebClient client, IAnsiConsole console)
         : base(app, console)
     {
@@ -33,7 +37,7 @@ public class ActivityAddCommand : Command
     {
         var describe = base.Describe();
         describe.Title = "Add activity";
-        describe.AddCommandPattern(ActivityCommand.Args[0] + " " + Args[0] + " [date] <duration> [category]", "adds an activity");
+        describe.AddCommandPattern(ActivityCommand.Args[0] + " " + Args[0] + " [date...] <duration> [category]", "adds an activity for each date");
         describe.AddCommandPattern(ActivityCommand.Args[0] + " " + Args[0] + " <date> <time-start> [date-end] <time-end> [category]", "adds an activity");
         return describe;
     }
@@ -56,8 +60,7 @@ public class ActivityAddCommand : Command
             goto error;
         }
 
-        bool acceptStartDate = true, acceptEndDate = false, acceptDuration = true, acceptStartTime = true, acceptEndTime = false, acceptCategory = true;
-        DateTime date;
+        bool acceptStartTime = true, acceptEndTime = false;
         Match match;
         var errors = 0;
         for (++i; i < args.Length; i++)
@@ -83,30 +86,53 @@ public class ActivityAddCommand : Command
                     this.Console.WriteLine("Argument must be followed by a message. ");
                 }
             }
-            else if (acceptStartDate && DateTime.TryParseExact(arg, DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out date))
+            else if (DateTime.TryParseExact(arg, DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var date))
             {
-                this.StartTimeLocal = date;
-                acceptStartDate = false;
-                acceptEndDate = true;
+                if (this.StartTimeLocal == null)
+                {
+                    this.StartTimeLocal = date;
+                }
+                else if (acceptStartTime)
+                {
+                    // Before a start time, each date gets the same duration.
+                    this.additionalDates.Add(date);
+                }
+                else if (acceptEndTime && this.EndTimeLocal == null && this.DurationHours == null)
+                {
+                    this.EndTimeLocal = date;
+                }
+                else
+                {
+                    goto error;
+                }
             }
-            else if (acceptEndDate && DateTime.TryParseExact(arg, DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out date))
+            else if (Regex.IsMatch(arg, @"^\d{4}-\d{1,2}-\d{1,2}$"))
             {
-                this.EndTimeLocal = date;
-                acceptStartDate = false;
-                acceptEndDate = false;
+                // An invalid date must not be treated as a category.
+                this.Console.WriteLine("Invalid date: " + arg);
+                goto error;
             }
-            else if ((acceptStartTime || acceptEndTime) && (match = TimeRegex.Match(arg)).Success)
+            else if (this.DurationHours == null && (acceptStartTime || acceptEndTime) && (match = TimeRegex.Match(arg)).Success)
             {
+                if (this.additionalDates.Count > 1)
+                {
+                    goto error;
+                }
+
+                // The older range syntax also allows both dates before the two times.
+                if (this.additionalDates.Count == 1)
+                {
+                    this.EndTimeLocal = this.additionalDates[0];
+                    this.additionalDates.Clear();
+                }
+
                 var hours = int.Parse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture);
                 var minutes = int.Parse(match.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture);
                 var duration = new TimeSpan(0, hours, minutes, 0);
                 if (acceptStartTime)
                 {
-                    acceptStartDate = false;
                     acceptStartTime = false;
                     acceptEndTime = true;
-                    acceptDuration = true;
-                    acceptCategory = true;
                     if (this.StartTimeLocal != null)
                     {
                         this.StartTimeLocal = this.StartTimeLocal.Value.Add(duration);
@@ -119,8 +145,6 @@ public class ActivityAddCommand : Command
                 else
                 {
                     acceptEndTime = false;
-                    acceptDuration = false;
-                    acceptCategory = true;
                     if (this.EndTimeLocal != null)
                     {
                         this.EndTimeLocal = this.EndTimeLocal.Value.Add(duration);
@@ -131,22 +155,25 @@ public class ActivityAddCommand : Command
                     }
                 }
             }
-            else if (acceptDuration && (match = DurationRegex.Match(arg)).Success)
+            else if (this.DurationHours == null && this.EndTimeLocal == null && DurationRegex.IsMatch(arg))
             {
-                this.DurationHours = (decimal)int.Parse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture);
-                if (!string.IsNullOrEmpty(match.Groups[2].Value))
+                if (!decimal.TryParse(arg.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var hours)
+                    || hours <= 0 || hours > NewActivityItemPage.MaxDurationHours)
                 {
-                    this.DurationHours = this.DurationHours.Value 
-                      + (decimal)(double.Parse(match.Groups[2].Value.Substring(1), NumberStyles.Integer, CultureInfo.InvariantCulture) / Math.Pow(10, match.Groups[2].Value.Length - 1) );
+                    goto error;
                 }
 
-                acceptDuration = false;
-                acceptCategory = true;
+                this.DurationHours = hours;
             }
-            else if (acceptCategory)
+            else if (this.CategoryArg == null)
             {
+                // A trailing integer may be a category alias. The profile is loaded after parsing.
+                if (this.additionalDates.Count > 0 && DurationRegex.IsMatch(arg) && !arg.All(char.IsAsciiDigit))
+                {
+                    goto error;
+                }
+
                 this.CategoryArg = arg;
-                acceptCategory = false;
             }
             else
             {
@@ -154,7 +181,13 @@ public class ActivityAddCommand : Command
             }
         }
 
-        if (errors > 0)
+        if (this.additionalDates.Count > 0 && this.DurationHours == null)
+        {
+            this.Console.WriteLine("Please specify a duration in decimal hours for all dates.");
+            goto error;
+        }
+
+        if (errors > 0 || (acceptEndTime && this.EndTimeLocal != null))
         {
             goto error;
         }
@@ -185,21 +218,7 @@ public class ActivityAddCommand : Command
             Console.WriteLine("Current profile does not allow changes. ");
             return;
         }
-/*
-        if (this.StartTimeLocal == null)
-        {
-            this.StartTimeLocal = this.App.TimeNowLocal;
-            if (this.EndTimeLocal != null)
-            {
-                throw new InvalidOperationException();
-            }
-            else
-            {
-                this.EndTimeLocal = this.StartTimeLocal;
-            }
-        }
-*/
-        var page = new NewActivityItemPage();
+
         MynatimeProfileDataActivityCategory? category = null;
         if (this.CategoryArg != null)
         {
@@ -217,6 +236,19 @@ public class ActivityAddCommand : Command
             if (categoriesByAlias.Length == 1)
             {
                 category = categoriesByAlias[0];
+            }
+            else if (this.additionalDates.Count > 0 && this.CategoryArg.All(char.IsAsciiDigit))
+            {
+                // Never fuzzy-match a second duration to an unrelated category.
+                var exact = categories.Where(x => x.Name == this.CategoryArg).ToArray();
+                if (exact.Length != 1)
+                {
+                    this.Console.WriteLine("Expected one duration and an optional category. Unknown number: " + this.CategoryArg);
+                    this.App.ExitCode = 2;
+                    return;
+                }
+
+                category = exact[0];
             }
 
             if (category == null)
@@ -239,70 +271,54 @@ public class ActivityAddCommand : Command
                 }
             }
 
-            if (category != null)
-            {
-                page.ActivityId = category.Id;
-            }
-            else
+            if (category == null)
             {
                 this.Console.WriteLine("Category selection failed");
                 return;
             }
         }
 
-        page.DateStart = this.StartTimeLocal;
-        page.DateEnd = this.EndTimeLocal;
-        page.Comment = this.Comment;
-
-        if (page.DateStart == null)
-        {
-            page.DateStart = this.App.TimeNowLocal;
-        }
-
-        if (this.DurationHours != null)
-        {
-            // by duration
-            page.Duration = this.DurationHours.Value.ToInvariantString();
-        }
-        else if (this.StartTimeLocal != null && this.EndTimeLocal != null)
-        {
-            // by time start and time end
-            page.InAt = this.StartTimeLocal.Value.TimeOfDay;
-            page.OutAt = this.EndTimeLocal.Value.TimeOfDay;
-        }
-        else
+        if (this.DurationHours == null && (this.StartTimeLocal == null || this.EndTimeLocal == null))
         {
             Console.WriteLine("Please specify the start and end time (using the time format) or the duration (in decimal hours). ");
             return;
         }
-/*
-        if (this.DurationHours != null && this.StartTimeLocal != null && this.EndTimeLocal == null)
+
+        var firstDate = (this.StartTimeLocal ?? this.App.TimeNowLocal).Date;
+        var targetDates = new HashSet<DateTime>();
+        var newItems = new List<JObject>();
+        foreach (var date in this.additionalDates.Prepend(firstDate))
         {
-            page.Duration = this.DurationHours.Value.ToInvariantString();
+            var page = new NewActivityItemPage
+            {
+                ActivityId = category?.Id,
+                DateStart = date,
+                DateEnd = this.EndTimeLocal,
+                Comment = this.Comment,
+                Duration = this.DurationHours?.ToInvariantString(),
+            };
+            if (this.DurationHours == null)
+            {
+                page.InAt = this.StartTimeLocal?.TimeOfDay;
+                page.OutAt = this.EndTimeLocal?.TimeOfDay;
+            }
+
+            var item = page.ToTransactionItem(null, this.App.TimeNowUtc);
+            transaction.Add(item);
+            targetDates.Add(date);
+            newItems.Add(item.Element);
         }
-        else if (this.StartTimeLocal != null && this.EndTimeLocal != null && this.DurationHours == null)
-        {
-        }
-        else
-        {
-            Console.WriteLine("Please specify the start and end time (using the time format) or the duration (in decimal hours). ");
-            return;
-        }
-*/
-        var newTransactionItem = page.ToTransactionItem(null, this.App.TimeNowUtc);
-        transaction.Add(newTransactionItem);
 
         await this.App.PersistProfile(profile);
 
-        var targetDate = page.DateStart?.Date ?? this.App.TimeNowLocal.Date;
         var sourceMap = new Dictionary<JObject, ActivityItemWrapper>();
         var manager = ActivityRenderer.LoadActivities(profile, sourceMap);
-        var newWrapper = sourceMap.GetValueOrDefault(newTransactionItem.Element);
+        var newWrappers = newItems.Select(item => sourceMap[item]).ToHashSet();
         ActivityRenderer.WriteActivitiesTable(
             this.Console,
             profile,
             manager.AllActivities,
-            filter: w => (w.Item.DateStart?.Date ?? this.App.TimeNowLocal.Date) == targetDate,
-            annotate: w => object.ReferenceEquals(w, newWrapper) ? "[green]>[/]" : string.Empty);
+            filter: w => targetDates.Contains(w.Item.DateStart?.Date ?? this.App.TimeNowLocal.Date),
+            annotate: w => newWrappers.Contains(w) ? "[green]>[/]" : string.Empty);
     }
 }

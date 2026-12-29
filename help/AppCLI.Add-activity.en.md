@@ -54,7 +54,7 @@ Adding past activity
 Activity tracking uses a list of events to create a list of activities. You can skip tracking and create activities. This is useful when you have create past activities. 
 
 ```bash
-m  act add [date] <duration> [category]                         # adds an activity
+m  act add [date...] <duration> [category]                      # adds an activity for each date
 m  act add <date> <time-start> [date-end] <time-end> [category] # adds an activity
                         [--message|-m <message>]                       # you can add a comment
 ```
@@ -84,6 +84,12 @@ You can also set a comment using the `-m` argument:
 
 ```bash
 m act add 2022-09-15 2.7 Project-123 -m "help John on the design"
+```
+
+List the dates before the duration to add 7.3 hours on each of these three days. All three activities share the category and comment.
+
+```bash
+m act add absence 2024-04-01 2024-05-01 2024-07-14 7.3 -m "Public holiday"
 ```
 
 All this is only saved on your computer. You can review what you created:

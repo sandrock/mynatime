@@ -4,6 +4,8 @@ using Mynatime.Infrastructure;
 
 public interface IConsoleApp
 {
+    int ExitCode { get; set; }
+
     /// <summary>
     /// Gets or sets the active profile. 
     /// </summary>

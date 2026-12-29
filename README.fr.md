@@ -91,7 +91,7 @@ Commandes :
   act start/stop [date] [time] [category] vous pouvez spécifier une date
 
   ## Ajouter une activité
-  act add [date] <durée> [catégorie]                         ajoute une activité
+  act add [date...] <durée> [catégorie]                      ajoute une activité par date
   act add <date> <heure-début> [date-fin] <heure-fin> [cat.] ajoute une activité
 
   ## Révision et publication

@@ -45,7 +45,7 @@ m help
 >   `act cat unalias <alias>`          removes an alias from a category  
 >
 >   Add activity  
->   `act add [date] <duration> [category]`                         adds an activity  
+>   `act add [date...] <duration> [category]`                      adds an activity for each date<br>
 >   `act add <date> <time-start> [date-end] <time-end> [category]` adds an activity
 >
 >   Activity tracker  

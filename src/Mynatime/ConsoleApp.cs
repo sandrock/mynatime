@@ -137,7 +137,19 @@ public class ConsoleApp : IConsoleApp
 
         if (this.Command != null)
         {
-            await this.ExecuteCommand(this.Command);
+            try
+            {
+                await this.ExecuteCommand(this.Command);
+            }
+            catch (Exception ex) when (ex is HttpRequestException
+                || (ex is OperationCanceledException && ex.InnerException is TimeoutException))
+            {
+                var message = ex is HttpRequestException ? "Network request failed: " : "Network request timed out: ";
+                this.AddConsoleError(message + ex.Message);
+                this.ShowConsoleErrors();
+                this.ExitCode = 1;
+                return;
+            }
 
             // After the command produced its output, refresh version info at most once per
             // interval, so the user never waits for the network before their command runs.
